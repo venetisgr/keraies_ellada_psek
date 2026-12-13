@@ -84,7 +84,9 @@ main { padding-top: calc(var(--top) + var(--tick)); min-height: 100%; }
 }
 .suggest li { padding: 8px 10px; display: flex; justify-content: space-between; gap: 10px; cursor: pointer; border-radius: 3px; }
 .suggest li:hover, .suggest li.on { background: var(--yellow); color: #000; }
-.suggest li small { font: 400 12px var(--mono); opacity: .75; }
+.suggest li small { font: 400 12px var(--mono); opacity: .75; white-space: nowrap; }
+.suggest li em { font-style: normal; opacity: .7; font-size: 13.5px; }
+.suggest li.status, .suggest li.status:hover { background: none; color: var(--dim); cursor: default; font-size: 14px; }
 
 .card { background: var(--paper); color: var(--paper-ink); border-radius: 3px; padding: 18px; position: relative; box-shadow: 0 0 0 1px #0006, 6px 6px 0 #0008; }
 .card h2 { font-size: 34px; padding-right: 26px; }

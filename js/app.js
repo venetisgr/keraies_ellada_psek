@@ -341,35 +341,109 @@
     reveal();
   }
 
-  function initSearch() {
-    var q = $('#q'), box = $('#suggest'), cur = -1, found = [];
-    function render() {
-      box.innerHTML = found.map(function (m, k) {
-        return '<li role="option" data-k="' + k + '"' + (k === cur ? ' class="on"' : '') + '><span>' + esc(m.name) + '</span><small>' + nf.format(m.n) + ' κεραίες</small></li>';
-      }).join('');
-      box.hidden = !found.length;
+  // Διευθύνσεις και ταχυδρομικοί κώδικες: υπηρεσία Photon (δεδομένα OpenStreetMap).
+  var GEO_URL = 'https://photon.komoot.io/api/';
+  function geocode(text, signal) {
+    var url = GEO_URL + '?limit=8&bbox=19.3,34.7,29.7,41.8&q=' + encodeURIComponent(text);
+    function once() {
+      return fetch(url, { signal: signal }).then(function (r) { if (!r.ok) throw new Error(r.status); return r.json(); });
     }
-    function go(m) { q.value = m.name; found = []; render(); q.blur(); muniCard(m); }
+    function again(e) { if (e.name === 'AbortError') throw e; return once(); }   // έως δύο επαναλήψεις σε αποτυχία δικτύου
+    return once().catch(again).catch(again).then(function (d) {
+      var seen = {}, out = [];
+      (d.features || []).forEach(function (f) {
+        var p = f.properties || {}, c = f.geometry && f.geometry.coordinates;
+        if (!c || p.countrycode !== 'GR') return;
+        var postal = p.osm_value === 'postcode';
+        var name = postal ? 'Τ.Κ. ' + p.name : p.street ? p.street + (p.housenumber ? ' ' + p.housenumber : '') : p.name;
+        if (!name) return;
+        var where = [p.district !== name && !p.street && !postal ? p.district : '', p.city || p.county || '', postal ? '' : p.postcode || '']
+          .filter(Boolean).join(', ');
+        var key = name + '|' + where;
+        if (seen[key]) return;
+        seen[key] = 1;
+        out.push({ place: true, name: name, where: where, lat: c[1], lng: c[0],
+          kind: postal ? 'Τ.Κ.' : (p.street || p.type === 'street' || p.type === 'house') ? 'διεύθυνση' : 'τοποθεσία',
+          zoom: postal ? 14 : (p.housenumber || p.type === 'house') ? 17 : p.type === 'street' ? 16 : 15 });
+      });
+      return out.slice(0, 5);
+    });
+  }
+
+  function initSearch() {
+    var q = $('#q'), box = $('#suggest'), cur = -1, munis = [], places = [], found = [];
+    var timer = 0, ctrl = null, pending = null, status = '';
+    function render() {
+      found = munis.concat(places);
+      var html = found.map(function (m, k) {
+        return '<li role="option" data-k="' + k + '"' + (k === cur ? ' class="on"' : '') + '><span>' + esc(m.name) +
+          (m.place && m.where ? ' <em>' + esc(m.where) + '</em>' : '') + '</span><small>' +
+          (m.place ? m.kind : nf.format(m.n) + ' κεραίες') + '</small></li>';
+      }).join('');
+      if (status) html += '<li class="status" aria-disabled="true">' + esc(status) + '</li>';
+      box.innerHTML = html;
+      box.hidden = !html;
+    }
+    function clear() { munis = []; places = []; status = ''; cur = -1; render(); }
+    function go(m) {
+      q.value = m.name; clear(); q.blur();
+      if (m.place) {
+        var ll = L.latLng(m.lat, m.lng);
+        map.setView(ll, m.zoom);
+        probe(ll);
+      } else muniCard(m);
+    }
+    function lookup(text) {
+      if (ctrl) ctrl.abort();
+      ctrl = window.AbortController ? new AbortController() : null;
+      status = 'Αναζήτηση διεύθυνσης…'; render();
+      pending = geocode(text, ctrl && ctrl.signal).then(function (res) {
+        places = res;
+        status = res.length || munis.length ? '' : 'Δεν βρέθηκε. Δοκίμασε οδό και πόλη, ή τον ταχυδρομικό κώδικα.';
+        render();
+        return res;
+      }).catch(function (e) {
+        if (e.name === 'AbortError') return [];
+        places = []; status = 'Η αναζήτηση διεύθυνσης δεν απάντησε. Δοκίμασε ξανά.'; render();
+        return [];
+      });
+      return pending;
+    }
     q.addEventListener('input', function () {
-      var s = norm(q.value), s2 = latin(s);
-      cur = -1;
-      found = s.length < 2 ? [] : MUNI.filter(function (m) { return m.key.indexOf(s) >= 0 || m.key2.indexOf(s2) >= 0; })
-        .sort(function (a, b) { return (a.key.indexOf(s) === 0 ? 0 : 1) - (b.key.indexOf(s) === 0 ? 0 : 1) || b.n - a.n; }).slice(0, 8);
+      var raw = q.value.trim(), s = norm(raw), s2 = latin(s);
+      cur = -1; places = []; status = '';
+      clearTimeout(timer); timer = 0;
+      if (ctrl) ctrl.abort();
+      pending = null;
+      munis = s.length < 2 || /^\d/.test(s) ? [] : MUNI.filter(function (m) { return m.key.indexOf(s) >= 0 || m.key2.indexOf(s2) >= 0; })
+        .sort(function (a, b) { return (a.key.indexOf(s) === 0 ? 0 : 1) - (b.key.indexOf(s) === 0 ? 0 : 1) || b.n - a.n; }).slice(0, 4);
       render();
+      var digits = raw.replace(/\s/g, '');
+      if (/^\d+$/.test(digits) ? digits.length === 5 : raw.length >= 4) {
+        timer = setTimeout(function () { timer = 0; lookup(raw); }, 450);
+      }
     });
     q.addEventListener('keydown', function (e) {
       if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
         if (!found.length) return;
         cur = (cur + (e.key === 'ArrowDown' ? 1 : -1) + found.length) % found.length;
         render(); e.preventDefault();
-      } else if (e.key === 'Enter' && found.length) {
-        go(found[Math.max(cur, 0)]);
-      } else if (e.key === 'Escape') { found = []; render(); }
+      } else if (e.key === 'Enter') {
+        e.preventDefault();
+        if (cur >= 0 && found[cur]) { go(found[cur]); return; }
+        if (found.length && !timer && !status) { go(found[0]); return; }
+        // η αναζήτηση διεύθυνσης δεν έχει τελειώσει: περίμενέ την και πήγαινε στο πρώτο αποτέλεσμα
+        var raw = q.value.trim();
+        if (raw.length < 2) return;
+        clearTimeout(timer); timer = 0;
+        (pending || lookup(raw)).then(function () { if (found.length) go(found[0]); });
+      } else if (e.key === 'Escape') { clear(); }
     });
     box.addEventListener('mousedown', function (e) {
-      var li = e.target.closest('li');
+      var li = e.target.closest('li[data-k]');
       if (li) { e.preventDefault(); go(found[+li.dataset.k]); }
     });
+    q.addEventListener('focus', function () { if (found.length || status) box.hidden = false; });
     q.addEventListener('blur', function () { setTimeout(function () { box.hidden = true; }, 150); });
 
     $('#locate').addEventListener('click', function () {
