@@ -181,18 +181,20 @@ def crawl(cache, workers):
 
 # ---------- τελικό αρχείο ----------
 
+MOBILE = {"OTE": 0, "VODAFONE": 1, "NOVA Μ.Α.Ε.": 2}
+NAMED_MIN = 20  # κάτοχοι με λιγότερες κεραίες εμφανίζονται μόνο ως είδος, όχι ονομαστικά
+
+
 def operator(co):
-    c = co.upper()
-    if "COSMOTE" in c or c.startswith("OTE") or "ΟΤΕ" in c:
-        return 0
-    if "VODAFONE" in c:
-        return 1
-    if "NOVA" in c or "WIND" in c or "FORTHNET" in c:
-        return 2
-    return 3  # ραδιόφωνο, τηλεόραση, ΕΡΤ, λοιποί
+    return MOBILE.get(co.strip(), 3)  # 3 = ραδιόφωνο, τηλεόραση, ΕΡΤ, λοιποί
 
 
-OTHER = "Ραδιόφωνο, TV ή άλλος κάτοχος"
+def generic(cat):
+    if "Ρ/Σ" in cat:
+        return "Ραδιοφωνικός σταθμός"
+    if "Τηλ" in cat:
+        return "Τηλεοπτική ευρυεκπομπή"
+    return "Άλλος κάτοχος"
 
 
 def build(cache, out):
@@ -201,6 +203,10 @@ def build(cache, out):
         for r in rec["rows"]:
             rows[r["id"]] = r
     dets = {d["id"]: d for d in read_jsonl(os.path.join(cache, "details.jsonl"))}
+
+    per_holder = {}
+    for r in rows.values():
+        per_holder[r["co"]] = per_holder.get(r["co"], 0) + 1
 
     munis, cats, cos = [], [], []
 
@@ -222,8 +228,8 @@ def build(cache, out):
             continue
         y = re.search(r"\b\d{1,2}[-/]\d{1,2}[-/]((?:19|20)\d\d)\b", d.get("text", ""))
         op = operator(r["co"])
-        # Οι μικροί κάτοχοι (ραδιόφωνα, ιδιώτες) δεν μπαίνουν ονομαστικά σε σατιρικό site.
-        co = r["co"] if op < 3 else OTHER
+        # Μικροί κάτοχοι (τοπικά ραδιόφωνα, ιδιώτες) δεν εμφανίζονται ονομαστικά.
+        co = r["co"] if per_holder[r["co"]] >= NAMED_MIN else generic(r["cat"])
         pts.append([
             round(lat, 5), round(lng, 5), op, idx(cos, co),
             idx(cats, r["cat"]), idx(munis, r["muni"]), r["code"], r["addr"][:90],
@@ -233,7 +239,7 @@ def build(cache, out):
         "source": "Ενημερωτική Πύλη Κατασκευών Κεραιών ΕΕΤΤ (keraies.eett.gr)",
         "updated": time.strftime("%Y-%m-%d"),
         "fields": ["lat", "lng", "operator", "company", "category", "municipality", "code", "address", "year"],
-        "operators": ["Cosmote / ΟΤΕ", "Vodafone", "Nova", "Ραδιόφωνο, TV & λοιποί"],
+        "operators": ["Cosmote (ΟΤΕ)", "Vodafone", "Nova", "Ραδιόφωνο, TV, λοιποί"],
         "companies": cos, "categories": cats, "municipalities": munis, "points": pts,
     }
     os.makedirs(os.path.dirname(out), exist_ok=True)
