@@ -233,9 +233,11 @@
       if (heat.width !== hw || heat.height !== hh) { heat.width = hw; heat.height = hh; }
       hctx.clearRect(0, 0, hw, hh);
       var mpp = 156543.03392 * Math.cos(map.getCenter().lat * RAD) / Math.pow(2, z);
-      var rpx = Math.max(18, Math.min(260, 1400 / mpp));
+      // η «ακτίνα επιρροής» μικραίνει όσο πλησιάζεις, αλλιώς οι πόλεις γίνονται ένα σκέτο κόκκινο
+      var meters = z <= 10 ? 1400 : 1400 * Math.pow(0.72, z - 10);
+      var rpx = Math.max(18, Math.min(120, meters / mpp));
       var r = Math.max(3, Math.round(rpx / K)), sp = getSprite(r);
-      hctx.globalAlpha = Math.max(0.05, Math.min(0.3, 0.05 * Math.pow(1.3, z - 6)));
+      hctx.globalAlpha = Math.max(0.05, Math.min(0.2, 0.05 * Math.pow(1.2, z - 6)));
       for (i = 0; i < N; i++) {
         if (!enabled[P.op[i]]) continue;
         var x = sx[i], y = sy[i];
